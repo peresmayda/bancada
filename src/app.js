@@ -2027,9 +2027,7 @@ function reviewHTML(d){
   var acts=[];
   if(!locked){
     acts.push('<button class="btn" data-act="saveQuote">Salvar</button>');
-    acts.push('<button class="btn" data-act="showProposal">Ver proposta</button>');
     if(d.status==='rascunho')acts.push('<button class="btn btn-brown" data-act="sendQuote">Marcar como enviado</button>');
-    if(d.status==='rascunho'||d.status==='enviado'){acts.push('<button class="btn btn-ghost" data-act="loseQuote">Perdido</button>');acts.push('<button class="btn btn-primary" data-act="approveQuote">Aprovar</button>')}
   }else{
     if(d.proposta)acts.push('<button class="btn" data-act="showProposal">Ver proposta</button>');
     acts.push('<button class="btn btn-primary" data-act="openObra" data-id="'+d.obraId+'">Ver projeto</button>');
