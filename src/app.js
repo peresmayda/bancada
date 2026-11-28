@@ -598,7 +598,7 @@ function restoreApprovedQuote(id){
   S.receber.push.apply(S.receber,clone(pending));
   o.historicoCancelamentos=o.historicoCancelamentos||[];
   o.historicoCancelamentos.push(Object.assign({},o.cancelamento,{restauradoEm:today()}));
-  delete o.cancelamento;delete q.canceladoEm;q.status='aprovado';
+  delete o.cancelamento;delete q.canceladoEm;delete q.ocultoEm;delete o.ocultoEm;q.status='aprovado';
   return {quote:q,project:o};
 }
 function clientArchiveRecord(id,restore){
@@ -623,6 +623,12 @@ function confirmCancellation(id){
   openModal({title:'Cancelar orçamento aprovado',body:'<p><b>'+esc(q.titulo||o.titulo)+'</b></p><p>O projeto sairá do andamento. A proposta, os recebimentos e todas as contas a pagar serão preservados.</p>'+field('Motivo do cancelamento','cancel-reason','',{type:'textarea'})+
     '<label class="chk"><input type="checkbox" id="cancel-pending" checked> Retirar da cobrança as '+pending.length+' parcelas ainda não recebidas ('+brl(pending.reduce(function(a,r){return a+n(r.bruto)},0))+')</label><p class="muted small">Desmarque se o cliente ainda deve pagar essas parcelas. Devoluções e acertos devem ser registrados separadamente no financeiro. Você pode desfazer este cancelamento.</p>',foot:'<button class="btn" data-act="viewQuote" data-id="'+id+'">Voltar</button><button class="btn btn-danger" data-act="confirmCancelQuote" data-id="'+id+'">Confirmar cancelamento</button>'});
 }
+function archiveCancelledQuote(id){
+  var q=quote(id),o=q&&obra(q.obraId);
+  if(!q||q.status!=='cancelado'||!o||!o.cancelamento)return {error:'Só é possível excluir da lista um orçamento cancelado.'};
+  q.ocultoEm=today();o.ocultoEm=q.ocultoEm;return {deleted:q};
+}
+function quoteTrashCount(){return (S.orcamentosExcluidos||[]).length+S.orcamentos.filter(function(q){return q.ocultoEm}).length}
 function quoteDeleteReason(q){
   if(!q)return 'Orçamento não encontrado.';
   if(q.status==='aprovado'||q.obraId||S.obras.some(function(o){return o.quoteId===q.id})||approvedRevision(q))return 'Este orçamento tem um projeto aprovado. Preserve o contrato e os lançamentos financeiros; ele não pode ser excluído por aqui.';
@@ -638,6 +644,7 @@ function deleteQuoteRecord(id){
   return {deleted:q};
 }
 function restoreQuoteRecord(id){
+  var hidden=quote(id);if(hidden&&hidden.ocultoEm){delete hidden.ocultoEm;var project=obra(hidden.obraId);if(project)delete project.ocultoEm;return {restored:hidden}}
   var trash=S.orcamentosExcluidos||[],q=trash.find(function(q){return q.id===id});
   if(!q||quote(id))return {error:'O orçamento não está na lixeira ou já foi restaurado.'};
   if(q.revisaoDe&&!quote(q.revisaoDe))return {error:'Restaure primeiro a versão anterior deste orçamento.'};
@@ -646,8 +653,8 @@ function restoreQuoteRecord(id){
   return {restored:restored};
 }
 function showQuoteTrash(){
-  var rows=S.orcamentosExcluidos||[];
-  openModal({title:'Orçamentos excluídos',body:'<p class="muted small">Os orçamentos excluídos ficam aqui para recuperação. Restaurar mantém os dados e a versão da proposta.</p>'+rows.map(function(q){return '<div class="row"><div><b>'+esc(q.titulo||'Sem título')+'</b><p class="muted small">'+esc(nomeQ(q))+' · excluído em '+fd(q.excluidoEm)+'</p></div><button class="btn btn-sm" data-act="restoreQuote" data-id="'+q.id+'">Restaurar</button></div>'}).join('')+(!rows.length?'<p>Nenhum orçamento excluído.</p>':'')});
+  var rows=(S.orcamentosExcluidos||[]).concat(S.orcamentos.filter(function(q){return q.ocultoEm}));
+  openModal({title:'Orçamentos excluídos',body:'<p class="muted small">Os orçamentos excluídos ficam aqui para recuperação. Restaurar mantém os dados e a versão da proposta.</p>'+rows.map(function(q){return '<div class="row"><div><b>'+esc(q.titulo||'Sem título')+'</b><p class="muted small">'+esc(nomeQ(q))+' · excluído em '+fd(q.excluidoEm||q.ocultoEm)+'</p></div><button class="btn btn-sm" data-act="restoreQuote" data-id="'+q.id+'">Restaurar</button></div>'}).join('')+(!rows.length?'<p>Nenhum orçamento excluído.</p>':'')});
 }
 function obra(id){return S.obras.find(function(o){return o.id===id})}
 function nomeQ(q){var c=q.clienteId&&cliente(q.clienteId);return c?c.nome:(q.contato&&q.contato.nome)||'Sem nome'}
@@ -714,12 +721,42 @@ function paymentPlan(price,terms,date,first){
 function netPayment(cents,taxa){
   return Math.round(cents*(1-n(taxa)/100));
 }
+function negotiation(c,condition,raw){
+  var value=raw==null?condition.preco:Number(String(raw).replace(',','.')),cents=Math.round(value*100);
+  var liquid=1-n(c.imp)-n(c.rt)-n(condition.forma.taxa)/100;
+  if(!Number.isFinite(value)||value<=0||!Number.isSafeInteger(cents)||Math.abs(value*100-cents)>0.00001)return {error:'Informe um valor final maior que zero, com até duas casas decimais.'};
+  if(!(liquid>0))return {error:'Impostos, comissão e taxa não permitem calcular esse acordo.'};
+  var price=cents/100,profit=price*liquid-c.custo;
+  var minimum=liquid-n(S.config.margemMinima)/100;
+  var floor=minimum>0?Math.ceil(c.custo/minimum*100-1e-8)/100:null;
+  return Object.assign({},condition,{preco:price,sobra:profit,margemEf:profit/price*100,minimo:floor,abaixo:floor==null||price<floor});
+}
+function discountRoom(c,condition){
+  var liquid=1-n(c.imp)-n(c.rt)-n(condition.forma.taxa)/100,price=Math.round(condition.preco*100);
+  if(!(liquid>0&&c.custo>0&&price>0))return null;
+  var positive=Math.floor(c.custo/liquid*100+1e-8)+1,breakEven=Math.ceil(c.custo/liquid*100-1e-8);
+  var minimum=liquid-n(S.config.margemMinima)/100;
+  var safe=minimum>0?Math.ceil(c.custo/minimum*100-1e-8):null;
+  return {safe:safe==null?null:Math.max(0,price-safe)/100,positive:Math.max(0,price-positive)/100,breakEven:breakEven/100,
+    safePrice:safe==null?null:safe/100,percent:safe==null?null:Math.max(0,price-safe)/price*100};
+}
+function discountAdvice(c,conditions){
+  return '<div class="discount-advice"><h3>Quanto posso dar de desconto?</h3><p class="muted small">Estimativa sobre os custos cadastrados, já considerando impostos, comissão e a taxa de cada forma. Custos extras reduzem essa folga.</p>'+conditions.map(function(cd){
+    var room=discountRoom(c,cd);if(!room)return '';
+    return '<div class="discount-row"><b>'+esc(cd.forma.nome)+'</b><p class="muted small">Sobre o valor de '+brl(cd.preco)+'.</p><p class="small">'+(room.safe>0?'Você pode dar até <b>'+brl(room.safe)+' ('+pct(room.percent)+')</b> de desconto e manter a margem mínima de '+pct(S.config.margemMinima)+'.':'Essa condição não tem folga para desconto mantendo a margem mínima de '+pct(S.config.margemMinima)+'.')+'</p><p class="muted small">'+(room.positive>0?'Até '+brl(room.positive)+' de desconto ainda deixa algum lucro previsto. ':'O valor atual já não deixa lucro previsto. ')+'Para cobrir os custos previstos: '+brl(room.breakEven)+'.</p></div>';
+  }).join('')+'</div>';
+}
+function agreementHTML(q){
+  var a=q.aprovacao;if(!a)return '';
+  return '<div class="alert info"><b>Valor acordado na aprovação: '+brl(a.valorFinal)+'</b><p class="small">'+esc(a.formaNome)+' · valor anterior '+brl(a.valorOriginal)+(a.desconto>0?' · desconto '+brl(a.desconto):a.acrescimo>0?' · acréscimo '+brl(a.acrescimo):'')+'. Lucro previsto '+brl(a.sobra)+' ('+pct(a.margemEf)+').</p></div>';
+}
 function aprovar(q,o){
   if(!q||!['rascunho','enviado'].includes(q.status)||approvedRevision(q))return null;
   var proposal=q.proposta||proposalData(q,q.enviadoEm||o.data);
   if(proposal.error)return null;
   var c=proposal.calc,cd=proposal.condicoes.find(function(x){return x.forma.id===o.formaId});
   if(!cd)return null;
+  var original=cd;cd=negotiation(c,cd,o.valorFinal);if(cd.error)return null;
   var f=cd.forma,plan=paymentPlan(cd.preco,cd.terms,o.data,o.primeira);
   if(plan.error)return null;
   var paid=Math.round(cd.preco*100)/100;
@@ -736,6 +773,7 @@ function aprovar(q,o){
     S.receber.push({id:uid(),obraId:ob.id,clienteId:cli.id,desc:row.label+' — '+ob.titulo,venc:row.date,bruto:bruto,liquido:liquido,forma:f.nome,status:'pendente',recebidoEm:null});
   });
   if(c.rt>0)S.pagar.push({id:uid(),desc:'Comissão (RT) '+proposal.rtNome+' — '+ob.titulo,categoria:'Comissão',venc:o.entrega,valor:Math.round(plan.total*c.rt)/100,status:'pendente',obraId:ob.id});
+  q.aprovacao={formaId:f.id,formaNome:f.nome,valorOriginal:original.preco,valorFinal:paid,desconto:Math.max(0,Math.round((original.preco-paid)*100)/100),acrescimo:Math.max(0,Math.round((paid-original.preco)*100)/100),sobra:cd.sobra,margemEf:cd.margemEf,data:o.data};
   q.proposta=proposal;q.status='aprovado';q.aprovadoEm=o.data;q.obraId=ob.id;q.precoSalvo=c.preco;
   return ob;
 }
@@ -784,16 +822,23 @@ function approvalPlan(proposal){
   var cd=proposal.condicoes.find(function(x){return x.forma.id===val('ap-forma')});
   if(!cd)return {error:'Escolha a condição de pagamento aceita pelo cliente.'};
   var t=today(),first=val('ap-prim'),delivery=val('ap-ent');
-  var plan=paymentPlan(cd.preco,cd.terms,t,first);
+  var agreed=negotiation(proposal.calc,cd,val('ap-final'));if(agreed.error)return agreed;
+  var plan=paymentPlan(agreed.preco,agreed.terms,t,first);
   if(plan.error)return plan;
   if(plan.rows.some(function(row){return !row.date||row.date<t}))return {error:'Informe a primeira data de cobrança a partir de hoje.'};
   if(!delivery||delivery<t)return {error:'Informe uma data de entrega a partir de hoje.'};
-  plan.condition=cd;
+  plan.condition=agreed;
   return plan;
 }
-function apCx(){
+function apCx(resetPrice){
   var el=$('#ap-cx'),proposal=ui.apProposal;
   if(!el||!proposal)return;
+  var original=proposal.condicoes.find(function(x){return x.forma.id===val('ap-forma')});
+  if(resetPrice&&original&&$('#ap-final'))$('#ap-final').value=original.preco.toFixed(2);
+  var agreed=original&&negotiation(proposal.calc,original,val('ap-final')),summary=$('#ap-profit');
+  if(summary)summary.innerHTML=!agreed||agreed.error?'<p class="alert warn">'+esc(agreed&&agreed.error||'Escolha uma condição.')+'</p>':
+    '<div class="kv"><div><span>Lucro previsto</span><b>'+brl(agreed.sobra)+'</b></div><div><span>Margem efetiva</span><b>'+pct(agreed.margemEf)+'</b></div><div><span>Desconto negociado</span><b>'+brl(Math.max(0,original.preco-agreed.preco))+'</b></div></div>'+
+    (agreed.sobra<=0?'<p class="alert bad">Este valor não deixa lucro previsto. Confira o acordo antes de aprovar.</p>':agreed.abaixo?'<p class="alert warn">O lucro é positivo, mas a margem ficou abaixo da mínima configurada.</p>':'')+discountAdvice(proposal.calc,[agreed]);
   var plan=approvalPlan(proposal),button=$('[data-act="confirmApprove"]');
   if(button)button.disabled=!!plan.error;
   if(plan.error){el.innerHTML='<p class="alert warn">'+esc(plan.error)+'</p>';return}
@@ -932,14 +977,14 @@ var ORD={enviado:0,rascunho:1,aprovado:2,perdido:3};
 function vOrcamentos(){
   if(ui.quoteId&&ui.draft)return vEditor();
   var t=today();
-  var by=function(s){return S.orcamentos.filter(function(q){return q.status===s})};
+  var by=function(s){return S.orcamentos.filter(function(q){return !q.ocultoEm&&q.status===s})};
   var ras=by('rascunho'),env=awaitingQuotes(),apr=by('aprovado'),per=by('perdido');
   var tot=function(a){return a.reduce(function(x,q){return x+quotePrice(q)},0)};
   var decididos=apr.length+per.length;
   var motivos={};per.forEach(function(q){var m=q.motivoPerda||'Sem motivo';motivos[m]=(motivos[m]||0)+1});
   var topM=Object.keys(motivos).sort(function(a,b){return motivos[b]-motivos[a]})[0];
   function ft(f,k,v,s,tone){return '<button class="tile ftile '+tone+(ui.qFilter===f?' on':'')+'" data-act="qFilter" data-f="'+f+'" aria-pressed="'+(ui.qFilter===f)+'"><span class="k">'+k+'</span><span class="v">'+v+'</span><span class="s">'+s+'</span></button>'}
-  var list=S.orcamentos.slice().filter(function(q){return ui.qFilter==='enviado'?env.includes(q):ui.qFilter==='todos'||q.status===ui.qFilter})
+  var list=S.orcamentos.filter(function(q){return !q.ocultoEm}).filter(function(q){return ui.qFilter==='enviado'?env.includes(q):ui.qFilter==='todos'||q.status===ui.qFilter})
     .filter(function(q){var s=ui.qSearch.trim().toLowerCase();return !s||(q.titulo+' '+nomeQ(q)).toLowerCase().indexOf(s)>=0})
     .sort(function(a,b){return (b.criadoEm||'').localeCompare(a.criadoEm||'')||(b.numero-a.numero)});
   var rows=list.map(function(q){
@@ -954,7 +999,7 @@ function vOrcamentos(){
     var aberto=(q.status==='rascunho'||q.status==='enviado')&&!approvedRevision(q);
     return '<div class="qrow" data-act="viewQuote" data-id="'+q.id+'" tabindex="0" role="button"><div><div class="t">'+esc(q.titulo||'Sem título')+'</div><div class="muted small">'+esc(nomeQ(q))+' · '+quando+'</div></div><span class="r">'+brl0(valor)+'</span><span>'+pill(q.status)+'</span><div class="qact"><button class="btn btn-sm" data-act="viewQuote" data-id="'+q.id+'">Ver</button>'+(q.status!=='aprovado'&&!approvedRevision(q)?'<button class="btn btn-sm" data-act="editQuote" data-id="'+q.id+'">Editar</button>':'')+(aberto?'<button class="btn btn-sm btn-primary" data-act="approveQuote" data-id="'+q.id+'">Aprovar</button>':'')+'</div></div>'}).join('');
   var label={todos:'Todos os orçamentos',rascunho:'Rascunhos',enviado:'Enviados, aguardando resposta',aprovado:'Aprovados',perdido:'Perdidos',cancelado:'Cancelados'}[ui.qFilter];
-  return '<div class="page-head"><div><h1>Orçamentos</h1><p>Crie, edite e acompanhe as propostas dos seus clientes.</p></div><div class="actions">'+(by('cancelado').length?'<button class="btn" data-act="qFilter" data-f="cancelado">Cancelados ('+by('cancelado').length+')</button>':'')+((S.orcamentosExcluidos||[]).length?'<button class="btn" data-act="quoteTrash">Lixeira ('+S.orcamentosExcluidos.length+')</button>':'')+'<button class="btn" data-act="mobcloudImport">Importar projeto</button><button class="btn btn-primary" data-act="newQuote"><span class="plus">+</span>Novo orçamento</button></div></div>'+
+  return '<div class="page-head"><div><h1>Orçamentos</h1><p>Crie, edite e acompanhe as propostas dos seus clientes.</p></div><div class="actions">'+(by('cancelado').length?'<button class="btn" data-act="qFilter" data-f="cancelado">Cancelados ('+by('cancelado').length+')</button>':'')+(quoteTrashCount()?'<button class="btn" data-act="quoteTrash">Lixeira ('+quoteTrashCount()+')</button>':'')+'<button class="btn" data-act="mobcloudImport">Importar projeto</button><button class="btn btn-primary" data-act="newQuote"><span class="plus">+</span>Novo orçamento</button></div></div>'+
   '<div class="tiles">'+
    ft('rascunho','Rascunhos',ras.length,'ainda não enviados','')+
    ft('enviado','Enviados',env.length,brl0(tot(env))+' aguardando resposta','blue')+
@@ -1744,7 +1789,8 @@ function viewQuote(id){
   var info=q.status==='enviado'?'Enviado em '+fd(q.enviadoEm)+' · válido até '+fd(validaAte(q)):q.status==='rascunho'?'Rascunho criado em '+fd(q.criadoEm):q.status==='aprovado'?'Aprovado em '+fd(q.aprovadoEm):q.status==='cancelado'?'Cancelado em '+fd(q.canceladoEm):'Perdido por '+esc((q.motivoPerda||'—').toLowerCase());
   var foot=[quoteActions(q)];
   if(q.status==='aprovado')foot.push('<button class="btn btn-ghost" data-act="cancelQuote" data-id="'+id+'">Cancelar orçamento</button>');
-  if(q.status==='cancelado'&&q.proposta)foot.push('<button class="btn" data-act="showProposal" data-id="'+id+'">Proposta original</button>');
+  if(q.status==='cancelado'&&q.proposta)foot.push('<button class="btn" data-act="showProposal" data-id="'+id+'">'+(q.aprovacao?'Proposta e acordo':'Proposta original')+'</button>');
+  if(q.status==='cancelado'&&!q.ocultoEm)foot.push('<button class="btn btn-ghost" data-act="deleteCancelledQuote" data-id="'+id+'">Excluir da lista</button>');
   if(q.status==='cancelado')foot.push('<button class="btn" data-act="restoreCancelledQuote" data-id="'+id+'">Desfazer cancelamento</button><button class="btn" data-act="openObra" data-id="'+q.obraId+'">Ver histórico do projeto</button>');
   if(q.status!=='aprovado'&&!approvedRevision(q))foot.push('<button class="btn" data-act="editQuote" data-id="'+id+'">Editar</button>');
   if(!quoteDeleteReason(q))foot.push('<button class="btn btn-ghost" data-act="deleteQuote" data-id="'+id+'">Excluir orçamento</button>');
@@ -1763,6 +1809,7 @@ function viewQuote(id){
   openModal({title:(q.titulo||'Sem título'),wide:true,body:
     '<div class="actions" style="justify-content:space-between"><div><b>'+esc(nomeQ(q))+'</b> <span class="muted">'+esc((q.contato&&q.contato.telefone)||'')+'</span><div class="muted small">'+info+'</div></div>'+pill(q.status)+'</div>'+
     (q.status==='enviado'?(q.proposta?'<div class="alert info">Condições arquivadas no envio. Para alterar, crie uma revisão.</div>':'<div class="alert warn">Enviado antes do arquivamento. Compare a prévia com a proposta original.</div>'):'')+
+    agreementHTML(q)+
     (q.status==='cancelado'&&obra(q.obraId)?cancellationDetails(obra(q.obraId)):'')+
     (!aprovado&&q.status!=='cancelado'&&approvedRevision(q)?'<div class="alert info">Outra versão deste orçamento já foi aprovada.</div>':'')+
     (c.valido?'<div class="kv"><div><span>Custo</span><b>'+brl0(c.custo)+'</b></div><div><span>'+(contrato?(q.status==='cancelado'?'Contrato original':'Fechado por'):'Preço')+'</span><b>'+brl0(contrato?contrato.valor:c.preco)+'</b></div><div><span>'+(q.status==='cancelado'?'Lucro previsto no contrato':'Lucro da empresa')+'</span><b style="color:var(--ok)">'+brl0(contrato?contrato.sobra:c.sobra)+'</b></div><div><span>Margem</span><b>'+pct(contrato&&n(contrato.valor)>0?contrato.sobra/contrato.valor*100:c.margem)+'</b></div></div>':'<div class="alert warn">Este orçamento ainda não tem preço. Abra para editar.</div>')+
@@ -2055,7 +2102,7 @@ function refreshReview(){
   var useBtn=!locked&&!c.porAreas&&c.refN>0&&margemCom(c,c.refN)>0&&Math.abs(diffN)/P>=0.01?'<button class="btn btn-sm" style="background:#fff" data-act="useRefN">Usar '+brl0(c.refN)+' como preço</button>':'';
   $('#rv-cmp').innerHTML='<div class="line"><span>Material total</span><span>'+brl0(c.material)+'</span></div><div class="line"><span>Material × '+dec(c.N)+'</span><span>'+brl0(c.refN)+'</span></div><div class="line"><span>Preço calculado equivale a</span><span>material × '+dec(c.nEq,1)+'</span></div><p>'+esc(nMsg)+'</p>'+(useBtn?'<div style="margin-top:4px">'+useBtn+'</div>':'');
   var conds=d.proposta?d.proposta.condicoes:d.condicoes.map(forma).filter(Boolean).map(function(f){return calcCond(c,f)});
-  $('#rv-conds').innerHTML='<div class="card-head"><h3>Condições para o cliente</h3></div><div style="padding:6px 20px 12px">'+paymentComparison(conds)+'</div>';
+  $('#rv-conds').innerHTML='<div class="card-head"><h3>Condições para o cliente</h3></div><div style="padding:6px 20px 12px">'+paymentComparison(conds)+(!locked?discountAdvice(c,conds):'')+'</div>';
 }
 function paymentComparison(conditions){
   if(!conditions.length)return '<p class="muted small">Nenhuma forma de pagamento marcada.</p>';
@@ -2158,7 +2205,7 @@ function copyQuote(id,revision){
   var source=quote(id);
   if(!source||readOnly||revision&&approvedRevision(source))return;
   var d=clone(source);
-  ['proposta','obraId','aprovadoEm','perdidoEm','motivoPerda','retomarEm','revisaoRaiz','revisaoDe','canceladoEm'].forEach(function(k){delete d[k]});
+  ['proposta','obraId','aprovadoEm','perdidoEm','motivoPerda','retomarEm','revisaoRaiz','revisaoDe','canceladoEm','aprovacao','ocultoEm'].forEach(function(k){delete d[k]});
   Object.assign(d,{id:uid(),numero:null,status:'rascunho',criadoEm:today(),enviadoEm:null});
   if(revision){d.revisaoRaiz=source.revisaoRaiz||source.id;d.revisaoDe=source.id}
   else{d.clienteId=null;d.contato=clientContact(null);d.titulo=(source.titulo||'Orçamento')+' (cópia)'}
@@ -2238,7 +2285,8 @@ function proposalData(q,emissao){
 function proposalHTML(q){
   var p=q.proposta||proposalData(q,q.enviadoEm||today());
   if(p.error)return '';
-  var c=p.calc,m=propModel();
+  var c=p.calc,m=propModel(),conditions=p.condicoes;
+  if(q.aprovacao){var accepted=p.condicoes.find(function(x){return x.forma.id===q.aprovacao.formaId});if(accepted){var agreed=negotiation(c,accepted,q.aprovacao.valorFinal);if(!agreed.error)conditions=[agreed]}}
   // Propostas arquivadas antes do modelo usam os dados que tinham e a cor atual.
   var h=p.cabecalho||{nome:p.oficina,telefone:p.telefoneOficina,cnpj:'',email:'',instagram:'',site:'',endereco:'',cor:m.cor,logo:!!m.logo};
   var cor=corValida(h.cor)||'#2A5E9A',logo=h.logo&&m.logo?m.logo:'';
@@ -2258,7 +2306,7 @@ function proposalHTML(q){
      '<table class="prop-tbl prop-items"><thead><tr><th>Item</th><th class="c">Quantidade</th>'+(p.referencia?'<th class="r">Valor</th>':'')+'</tr></thead><tbody>'+
      p.itens.map(function(item){return '<tr><td><b>'+esc(item.nome)+'</b>'+(item.descricao?'<small>'+esc(item.descricao)+'</small>':'')+'</td><td class="c">'+qtd(item.qtd)+'</td>'+(p.referencia?'<td class="r money">'+brl(item.valor)+'</td>':'')+'</tr>'}).join('')+
      '</tbody></table></section>':'')+
-   '<section><h2>Investimento</h2><div class="prop-pay">'+p.condicoes.map(function(x){var l=condLabel(x);return '<div class="prop-pay-row"><div><b>'+esc(x.forma.nome)+'</b>'+(l?'<small>'+l+'</small>':'')+'</div><span class="money">'+brl(x.preco)+'</span></div>'}).join('')+'</div></section>'+
+   '<section><h2>'+(q.aprovacao?'Investimento acordado':'Investimento')+'</h2>'+(q.aprovacao&&(q.aprovacao.desconto>0||q.aprovacao.acrescimo>0)?'<p class="small muted">'+(q.aprovacao.desconto>0?'Desconto negociado de '+brl(q.aprovacao.desconto):'Acréscimo negociado de '+brl(q.aprovacao.acrescimo))+' sobre '+brl(q.aprovacao.valorOriginal)+'.'+(p.referencia?' Valores por item são os da proposta original; o ajuste comercial é aplicado ao total.':'')+'</p>':'')+'<div class="prop-pay">'+conditions.map(function(x){var l=condLabel(x);return '<div class="prop-pay-row"><div><b>'+esc(x.forma.nome)+'</b>'+(l?'<small>'+l+'</small>':'')+'</div><span class="money">'+brl(x.preco)+'</span></div>'}).join('')+'</div></section>'+
    '<section><h2>Está incluso</h2><ul class="prop-check">'+inc.map(function(i){return '<li>'+i+'</li>'}).join('')+'</ul></section>'+
    (p.obs?'<section><h2>Observações</h2><p class="prop-desc">'+esc(p.obs)+'</p></section>':'')+
    '<footer class="prop-foot"><span><b>'+esc(h.nome)+'</b>'+(contatoRodape?' · '+contatoRodape:'')+'</span><span>Proposta válida até '+fd(p.valida)+'</span></footer></article>';
@@ -2289,7 +2337,7 @@ function vClientes(){
   var list=S.clientes.filter(function(c){return !c.excluidoEm&&(!s||(c.nome+' '+c.telefone+' '+(c.email||'')+' '+(c.endereco||'')).toLowerCase().indexOf(s)>=0)}).sort(function(a,b){return a.nome.localeCompare(b.nome)});
   var head='<div class="page-head"><div><h1>Clientes</h1><p>Cadastre seus clientes e acompanhe os históricos, mesmo antes de um orçamento.</p></div><div class="actions">'+(S.clientes.some(function(c){return c.excluidoEm})?'<button class="btn" data-act="clientTrash">Clientes excluídos</button>':'')+'<button class="btn btn-primary" data-act="newCliente">Cadastrar cliente</button><input class="in search" id="c-search" type="search" placeholder="Buscar cliente" value="'+esc(ui.cSearch)+'" aria-label="Buscar clientes"></div></div>';
   function card(c){
-    var obs=S.obras.filter(function(o){return o.clienteId===c.id});
+    var obs=S.obras.filter(function(o){return o.clienteId===c.id&&!o.ocultoEm});
     var total=obs.filter(function(o){return !o.cancelamento}).reduce(function(a,o){return a+o.valor},0);
     var aberto=S.receber.filter(function(r){return r.clienteId===c.id&&r.status!=='recebido'}).reduce(function(a,r){return a+r.bruto},0);
     var atr=S.receber.some(function(r){return r.clienteId===c.id&&recStatus(r)==='atrasado'});
@@ -2297,14 +2345,14 @@ function vClientes(){
     var st=!obs.length?pill('rascunho','Sem projetos'):emAnd.length?pill('brown',ETAPAS[emAnd[0].etapa]+(emAnd.length>1?' +'+(emAnd.length-1):'')):aberto>0.5?pill('enviado','Pagando'):obs.every(function(o){return o.cancelamento})?pill('warn','Projetos cancelados'):pill('ok','Finalizado');
     return '<button class="ccard" data-act="openCliente" data-id="'+c.id+'"><span class="t">'+esc(c.nome)+'</span><span class="muted small">'+esc(c.telefone||'Sem telefone')+'</span><span class="m"><span>'+obs.length+' projeto'+(obs.length===1?'':'s')+'</span><b>'+brl0(total)+'</b></span><span class="m"><span>Em aberto</span><b>'+brl0(aberto)+'</b></span><span class="pills" style="justify-content:flex-start">'+st+(atr?pill('bad','Parcela atrasada'):'')+'</span></button>'}
   function ativo(c){return S.obras.some(function(o){return o.clienteId===c.id&&!o.cancelamento&&o.etapa<4})||S.receber.some(function(r){return r.clienteId===c.id&&r.status!=='recebido'})}
-  var at=list.filter(ativo),pending=list.filter(function(c){return !S.obras.some(function(o){return o.clienteId===c.id})&&!ativo(c)}),fin=list.filter(function(c){return !ativo(c)&&S.obras.some(function(o){return o.clienteId===c.id})});
+  var at=list.filter(ativo),pending=list.filter(function(c){return !S.obras.some(function(o){return o.clienteId===c.id&&!o.ocultoEm})&&!ativo(c)}),fin=list.filter(function(c){return !ativo(c)&&S.obras.some(function(o){return o.clienteId===c.id&&!o.ocultoEm})});
   function sec(t,sub,arr,empty){return '<div class="csec"><div class="csec-h"><h2>'+t+'</h2><span class="cnt">'+arr.length+'</span><span class="muted small">'+sub+'</span></div>'+(arr.length?'<div class="cards">'+arr.map(card).join('')+'</div>':'<p class="muted small">'+empty+'</p>')+'</div>'}
   return head+(list.length?sec('Ativos','projeto em andamento ou parcelas a receber',at,'Nenhum cliente ativo agora.')+sec('Sem projetos','cadastros disponíveis para novos orçamentos',pending,'Nenhum cadastro sem projeto.')+sec('Finalizados','sem projetos em andamento ou parcelas em aberto',fin,'Ninguém finalizado ainda.'):'<div class="card"><div class="list"><div class="empty">'+(S.clientes.some(function(c){return c.excluidoEm})?'Nenhum cliente na lista. Consulte Clientes excluídos para restaurar um cadastro.':'Nenhum cliente cadastrado. Use Cadastrar cliente para começar, mesmo sem orçamento.')+'</div></div></div>');
 }
 function openCliente(id){
   var c=cliente(id);if(!c)return;
-  var obs=S.obras.filter(function(o){return o.clienteId===id});
-  var qs=S.orcamentos.filter(function(q){return q.clienteId===id&&q.status!=='aprovado'});
+  var obs=S.obras.filter(function(o){return o.clienteId===id&&!o.ocultoEm});
+  var qs=S.orcamentos.filter(function(q){return !q.ocultoEm&&q.clienteId===id&&q.status!=='aprovado'});
   var total=obs.filter(function(o){return !o.cancelamento}).reduce(function(a,o){return a+o.valor},0);
   var recebido=S.receber.filter(function(r){return r.clienteId===id&&r.status==='recebido'}).reduce(function(a,r){return a+r.bruto},0);
   var aberto=S.receber.filter(function(r){return r.clienteId===id&&r.status!=='recebido'}).reduce(function(a,r){return a+r.bruto},0);
@@ -2323,7 +2371,7 @@ function vObras(){
   var views=[['quadro','Quadro'],['lista','Lista'],['tempo','Linha do tempo']];
   var head='<div class="page-head"><div><h1>Projetos</h1><p>Da aprovação à entrega. Ao entregar, você confere o que foi gasto de verdade.</p></div><div class="seg">'+views.map(function(x){return '<button data-act="pView" data-v="'+x[0]+'" class="'+(v===x[0]?'on':'')+'">'+x[1]+'</button>'}).join('')+'</div></div>';
   var body=v==='lista'?pLista(t):v==='tempo'?pTempo(t):pQuadro(t);
-  var cancelled=S.obras.filter(function(o){return o.cancelamento});
+  var cancelled=S.obras.filter(function(o){return o.cancelamento&&!o.ocultoEm});
   return head+body+(cancelled.length?'<details class="card"><summary class="sec">Projetos cancelados ('+cancelled.length+')</summary><div class="list">'+cancelled.map(function(o){return itemRow(o.titulo,esc(o.cancelamento.motivo),pill('warn','Cancelado'),'<button class="btn btn-sm" data-act="openObra" data-id="'+o.id+'">Ver histórico</button>')}).join('')+'</div></details>':'');
 }
 function pQuadro(t){
@@ -2694,6 +2742,7 @@ function dCaixinhas(){
     {id:'separados',title:'Separados',hint:'Recebidos por inteiro e separados',items:[]}
   ];
   S.obras.forEach(function(o){
+    if(o.ocultoEm&&!S.receber.some(function(r){return r.obraId===o.id}))return;
     var x=cxProject(o),pending=x.rows.filter(function(row){return !row.separated}).length;
     var index=x.next?0:pending?1:x.rows.length?3:2;
     groups[index].items.push({o:o,x:x,pending:pending});
@@ -2702,7 +2751,9 @@ function dCaixinhas(){
   [groups[1],groups[3]].forEach(function(group){
     group.items.sort(function(a,b){return String(b.x.rows[0].rec.recebidoEm||'').localeCompare(String(a.x.rows[0].rec.recebidoEm||''))});
   });
-  if(!Object.keys(ids).length)ids[groups.find(function(g){return g.items.length}).items[0].o.id]=true;
+  var firstGroup=groups.find(function(g){return g.items.length});
+  if(!firstGroup)return cxMonthCard([])+'<div class="card"><div class="sec"><p class="muted">Nenhum projeto com recebimentos nesta lista.</p></div></div>';
+  if(!Object.keys(ids).length)ids[firstGroup.items[0].o.id]=true;
   function projectRow(item,group){
     var o=item.o,x=item.x,c=cliente(o.clienteId),open=!!ids[o.id],next=x.next;
     var late=next&&recStatus(next)==='atrasado';
@@ -3028,6 +3079,8 @@ var A={
     closeModal();ui.aTab='materiais';location.hash='#ajustes';render();cfgLive();
   },
   importQuickCreate:importQuickCreate,
+  deleteCancelledQuote:function(b){var q=quote(b.dataset.id);if(!q||q.status!=='cancelado')return;openModal({title:'Excluir cancelado da lista?',body:'<p>'+esc(q.titulo||'Orçamento')+' sairá das listas de orçamentos e projetos. Recebimentos, despesas e o histórico serão preservados. Você pode recuperar o registro na lixeira.</p>',foot:'<button class="btn" data-act="viewQuote" data-id="'+q.id+'">Voltar</button><button class="btn btn-danger" data-act="confirmArchiveCancelled" data-id="'+q.id+'">Excluir da lista</button>'})},
+  confirmArchiveCancelled:function(b){if(readOnly)return;var result=archiveCancelledQuote(b.dataset.id);if(result.error){toast(result.error);return}ui.quoteId=null;ui.draft=null;closeModal();save('Cancelado removido das listas. Disponível na lixeira.')},
   cancelQuote:function(b){confirmCancellation(b.dataset.id)},
   confirmCancelQuote:function(b){
     if(readOnly)return;
@@ -3156,6 +3209,7 @@ var A={
       (d.enviadoEm&&!d.proposta?'<p class="alert warn">Esta proposta foi enviada antes do arquivamento. Confira os valores e as condições com o cliente antes de aprovar.</p>':'')+
       (p.valida<t?'<p class="alert warn">A validade terminou em '+fd(p.valida)+'. Confirme a condição com o cliente.</p>':'')+
       selectF('Forma de pagamento aceita','ap-forma',p.condicoes[0].forma.id,p.condicoes.map(function(x){return [x.forma.id,x.forma.nome+' — '+brl(x.preco)]}))+
+      field('Valor final acordado com o cliente (R$)','ap-final',p.condicoes[0].preco.toFixed(2),{type:'number',step:'0.01'})+'<p class="muted small">Ajuste o total para registrar o desconto ou acréscimo negociado. Entrada e parcelas serão recalculadas. A proposta enviada permanece arquivada.</p><div id="ap-profit"></div>'+
       (p.prazo?'<p class="small muted">Prazo na proposta: '+esc(p.prazo+' dias '+(p.prazoUnidade||'úteis'))+' após a aprovação do projeto final.</p>':'')+
       '<div class="fgrid">'+field('Primeira parcela do saldo','ap-prim',addDays(t,30),{type:'date'})+field('Entrega prevista na agenda','ap-ent','',{type:'date'})+'</div>'+
       '<div id="ap-cx"></div>',
@@ -3169,7 +3223,7 @@ var A={
     var q=tq(b);
     if(!q||approvedRevision(q)){toast('Uma versão deste orçamento já foi aprovada.');return}
     q.proposta=ui.apProposal;
-    var o={formaId:plan.condition.forma.id,primeira:val('ap-prim'),entrega:val('ap-ent'),data:today()};
+    var o={formaId:plan.condition.forma.id,primeira:val('ap-prim'),entrega:val('ap-ent'),data:today(),valorFinal:plan.condition.preco};
     if(!aprovar(q,o))return;
     syncDraft(q);closeModal();save('Aprovado. '+nomeQ(q)+' agora é cliente e o projeto está no quadro.');live();
   },
@@ -3329,7 +3383,7 @@ document.addEventListener('input',function(e){
   if(t.id&&t.id.startsWith('cx-rate-')){readCxRates();return}
   if(t.dataset&&t.dataset.importSearch){var select=$('#'+t.dataset.importSearch),terms=mobcloudKey(t.value).replace(/hannover/g,'hanover').replace(/frejo/g,'freijo').split(/\s+/).filter(Boolean);Array.from(select.options).forEach(function(o){o.hidden=!!o.value&&o.value!==select.value&&!terms.every(function(term){return mobcloudKey(o.textContent).includes(term)})});return}
   if(t.id==='material-search'){$('#material-results').innerHTML=materialResults(t.value);return}
-  if(t.id==='ap-forma'||t.id==='ap-prim'||t.id==='ap-ent'){apCx();return}
+  if(t.id==='ap-forma'||t.id==='ap-final'||t.id==='ap-prim'||t.id==='ap-ent'){apCx(t.id==='ap-forma');return}
   if(t.id==='q-search'){ui.qSearch=t.value;var p=t.selectionStart;render();var s=$('#q-search');s.focus();try{s.setSelectionRange(p,p)}catch(x){}return}
   if(t.id==='c-search'){ui.cSearch=t.value;var p2=t.selectionStart;render();var s2=$('#c-search');s2.focus();try{s2.setSelectionRange(p2,p2)}catch(x){}return}
   if(t.id==='mat-q'||t.id==='mat-cat'){if(t.id==='mat-q')ui.matQ=t.value;else ui.matCat=t.value;var qq=String(ui.matQ||'').trim();$$('[data-mat]').forEach(function(r){r.hidden=catRowHidden(r.dataset.matCat,r.dataset.mat,ui.matCat,qq)});return}
@@ -3364,7 +3418,7 @@ document.addEventListener('change',function(e){
   }
   if(t.id==='backup-file'){var file=t.files[0];t.value='';prepareRestore(file);return}
   if(t.id==='chapa-marca'){ui.chapaMarca=t.value;$$('[data-chapa-marca]').forEach(function(r){r.hidden=!!t.value&&r.dataset.chapaMarca!==t.value});return}
-  if(t.id==='ap-forma'||t.id==='ap-prim'||t.id==='ap-ent'){apCx();return}
+  if(t.id==='ap-forma'||t.id==='ap-final'||t.id==='ap-prim'||t.id==='ap-ent'){apCx(t.id==='ap-forma');return}
   if(t.dataset&&t.dataset.c&&t.type==='checkbox'){setPath(ui.cfg,t.dataset.c,t.checked);cfgLive()}
   if(t.dataset&&t.dataset.c&&/^kits\./.test(t.dataset.c)&&ui.aTab==='materiais'){var y=window.scrollY;render();cfgLive();window.scrollTo(0,y)}
 });
