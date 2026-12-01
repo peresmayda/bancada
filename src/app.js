@@ -1711,7 +1711,6 @@ function mobcloudPreview(report){
       (item.area?'<p class="muted small">Área identificada: '+dec(item.area,3)+' m². Quantidade estimada por área, sem otimizar o corte. Confira o plano de corte e as perdas.</p>':'')+
       (item.extra?pill('warn','Não incluso na produção'):'')+
       '<p class="muted small">'+(mapped?(match.remembered?'Associação já confirmada em uma importação anterior.':'Equivalente identificado; confira padrão, acabamento e espessura.'):'Confira as sugestões. Marca, acabamento ou espessura ausentes podem exigir escolha manual.')+'</p>'+
-      '<div class="field"><label for="'+id+'-search">Buscar no catálogo</label><input class="in" type="search" id="'+id+'-search" data-import-search="'+id+'" placeholder="Nome, marca ou espessura"></div>'+
       '<div class="fgrid">'+picker+confirmation+'</div>'+
       '<details><summary>Não encontrou? Cadastrar este material</summary><p class="muted small">Confira o nome e o custo de compra. O cadastro fica disponível nas próximas importações.</p><div class="fgrid">'+
       field('Nome do material',id+'-new-name',item.name)+field(type==='fitas'?'Preço por rolo (R$)':type==='chapas'?'Preço por chapa (R$)':'Preço por unidade de compra (R$)',id+'-new-price','',{type:'number',step:'0.01'})+
@@ -1725,7 +1724,7 @@ function mobcloudPreview(report){
       (report.chapas.some(function(r){return r.estimated})?'<div class="sec"><h2>Estimativa de chapas</h2><div class="fgrid">'+field('Comprimento da chapa (mm)','material-sheet-c',2750,{type:'number',step:'any'})+field('Largura da chapa (mm)','material-sheet-l',1850,{type:'number',step:'any'})+field('Aproveitamento estimado (%)','material-sheet-use',85,{type:'number',step:'any'})+'</div><button class="btn btn-sm" data-act="materialRecalc">Recalcular quantidades estimadas</button><p class="muted small">A estimativa por área não garante que as peças caibam no corte. Para materiais de tamanhos diferentes, ajuste cada quantidade abaixo conforme o plano.</p></div>':'')+
       (report.semMaterial?'<p class="alert warn">Há linhas sem material identificado. Elas não entram nesta lista; confira os materiais ausentes com o projetista.</p>':'')+
       (report.producao||report.venda?'<p class="muted small">Referência do PDF: produção '+esc(report.producao||'—')+' · venda '+esc(report.venda||'—')+'. O preço do rascunho usa o catálogo do Bancada.</p>':'')+
-      '<p class="muted small">Associe cada material ao catálogo do Bancada. Busque por nome, marca ou espessura. Se faltar um equivalente, cadastre aqui mesmo.</p>'+
+      '<p class="muted small">Associe cada material ao catálogo do Bancada. Escolha o equivalente no menu de opções. Se faltar um equivalente, cadastre aqui mesmo.</p>'+
       report.chapas.map(function(row,i){return options('chapas',row,i)}).join('')+report.fitas.map(function(row,i){return options('fitas',row,i)}).join('')+
       report.itens.map(function(row,i){return options('itens',row,i)}).join('')+
       '<label class="chk"><input type="checkbox" id="mob-estimate"'+(ui.importDraft&&(n(ui.importDraft.horasOficina)||n(ui.importDraft.horasInstalacao))?'':' checked')+'> Sugerir horas de oficina e instalação pelas chapas</label>'+
@@ -3379,7 +3378,6 @@ document.addEventListener('input',function(e){
     live();autoSaveDraft();return;
   }
   if(t.id&&t.id.startsWith('cx-rate-')){readCxRates();return}
-  if(t.dataset&&t.dataset.importSearch){var select=$('#'+t.dataset.importSearch),terms=mobcloudKey(t.value).replace(/hannover/g,'hanover').replace(/frejo/g,'freijo').split(/\s+/).filter(Boolean);Array.from(select.options).forEach(function(o){o.hidden=!!o.value&&o.value!==select.value&&!terms.every(function(term){return mobcloudKey(o.textContent).includes(term)})});return}
   if(t.id==='material-search'){$('#material-results').innerHTML=materialResults(t.value);return}
   if(t.id==='ap-forma'||t.id==='ap-final'||t.id==='ap-prim'||t.id==='ap-ent'){apCx(t.id==='ap-forma');return}
   if(t.id==='q-search'){ui.qSearch=t.value;var p=t.selectionStart;render();var s=$('#q-search');s.focus();try{s.setSelectionRange(p,p)}catch(x){}return}

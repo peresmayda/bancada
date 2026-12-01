@@ -54,7 +54,7 @@ test('conferência oferece sugestões e cadastro sem sair da importação', () =
   api.migrateMdf(api.getState().config);
   api.mobcloudPreview({ origem: 'CSV', arquivo: 'materiais.csv', chapas: [{ name: 'MDF Frejó Puro 15 mm Duratex', qty: 2 }], fitas: [], itens: [] });
   assert.match(window.modal.body, /Sugestões para este material/);
-  assert.match(window.modal.body, /Buscar no catálogo/);
+  assert.doesNotMatch(window.modal.body, /data-import-search|Buscar no catálogo/);
   assert.match(window.modal.body, /Cadastrar e selecionar/);
   assert.match(window.modal.body, /freijo-puro-15" selected/);
 });

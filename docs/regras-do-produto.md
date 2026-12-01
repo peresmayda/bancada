@@ -105,7 +105,7 @@
 
 A conferência sugere equivalentes por padrão, marca, espessura e acabamento; reconhece Frejó/Freijó, Hannover/Hanover, Velluto/Natural e a ordem dos termos. Apenas equivalentes únicos com especificação suficiente são selecionados automaticamente. Marca, MDF/MDP e espessura incompatíveis impedem a seleção automática. As associações confirmadas ao concluir a importação ficam guardadas para as próximas listas, inclusive quando os termos mudam de ordem.
 
-Cada material tem busca no catálogo e cadastro de chapa, fita ou componente sem abandonar a conferência. Nome e especificações vêm do arquivo; custo positivo e unidade/metros por rolo devem ser confirmados. O cadastro passa a fazer parte da oficina. Não se criam compras a partir de nomes de peças nem preços inventados. A atualização do catálogo preserva preços e IDs existentes.
+Cada material tem um menu de opções do catálogo e cadastro de chapa, fita ou componente sem abandonar a conferência. O campo de busca digitada foi removido da conferência. Nome e especificações vêm do arquivo; custo positivo e unidade/metros por rolo devem ser confirmados. O cadastro passa a fazer parte da oficina. Não se criam compras a partir de nomes de peças nem preços inventados. A atualização do catálogo preserva preços e IDs existentes.
 
 ## Cancelamento de aprovados e exclusão de clientes
 
