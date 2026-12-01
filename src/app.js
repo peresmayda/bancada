@@ -1697,7 +1697,7 @@ function mobcloudPreview(report){
     var match=importMaterialMatches(type,item,items,saved),mapped=match.mapped;
     var suggestions=match.ranked.slice(0,6).map(function(r){return r.product});
     var choices=type==='chapas'?null:items.map(function(m){return [m.id,m.nome+(type==='fitas'?' · rolo '+dec(m.metros,0)+' m':' · '+(m.un||'un.'))+' · '+brl(m.preco)]});
-    if(type==='itens')choices.push(['__skip__','Não lançar neste rascunho']);
+    if(type==='itens')choices.push(['__skip__','Não incluir neste orçamento']);
     var qty=type==='fitas'?(item.ambiguous?dec(item.qty,2)+' no PDF, unidade a conferir':dec(item.metros==null?item.qty:item.metros,2)+' m de fita'):
       type==='chapas'?(item.estimated?'Quantidade estimada por área; confira abaixo':item.ambiguous?'Quantidade de chapas a confirmar':item.qty+(item.qty===1?' chapa':' chapas')):'Quantidade no arquivo: '+dec(item.qty,2)+(item.unit?' '+item.unit:'');
     var label={chapas:'Chapa do catálogo',fitas:'Fita do catálogo',itens:'Componente do catálogo'}[type];
@@ -1709,7 +1709,7 @@ function mobcloudPreview(report){
     return '<div class="sec"><p><b>'+esc(item.name)+'</b></p><p class="muted small">'+esc(qty)+'</p>'+
       '<p class="muted small">Material: confiança '+(item.grade||'alta')+'. Quantidade: '+(item.estimated?'estimada, confira':item.ambiguous?'a confirmar':'lida do arquivo')+'.</p>'+
       (item.area?'<p class="muted small">Área identificada: '+dec(item.area,3)+' m². Quantidade estimada por área, sem otimizar o corte. Confira o plano de corte e as perdas.</p>':'')+
-      (item.extra?pill('warn','Não incluso na produção'):'')+
+      (item.extra?'<details><summary>Observação do arquivo</summary><p class="muted small">Mobcloud: não incluso. Essa observação não exclui o material do orçamento. Para deixar o item de fora, escolha Não incluir neste orçamento no menu.</p></details>':'')+
       '<p class="muted small">'+(mapped?(match.remembered?'Associação já confirmada em uma importação anterior.':'Equivalente identificado; confira padrão, acabamento e espessura.'):'Confira as sugestões. Marca, acabamento ou espessura ausentes podem exigir escolha manual.')+'</p>'+
       '<div class="fgrid">'+picker+confirmation+'</div>'+
       '<details><summary>Não encontrou? Cadastrar este material</summary><p class="muted small">Confira o nome e o custo de compra. O cadastro fica disponível nas próximas importações.</p><div class="fgrid">'+
